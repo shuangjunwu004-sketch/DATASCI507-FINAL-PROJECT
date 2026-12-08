@@ -1,0 +1,11 @@
+chronos-forecasting>=2.0
+transformers
+torch
+pandas
+numpy
+scipy
+pyarrow
+huggingface_hub
+yfinance
+arch
+matplotlib

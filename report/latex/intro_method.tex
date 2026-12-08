@@ -1,0 +1,48 @@
+\section{Introduction}
+
+Volatility, the size of day-to-day price moves, sets risk limits, option prices and position sizes, so a better one-day-ahead volatility forecast has direct practical value. Classical models such as GARCH(1,1) \cite{bollerslev} and the heterogeneous autoregressive (HAR) model \cite{corsi} forecast volatility from past prices alone. Prices, however, react to news, and a price-only model sees a news shock only after it has already moved the price.
+
+Two recent developments make it possible to test whether text adds information. First, time-series foundation models (TSFMs) forecast unseen series zero-shot. Chronos \cite{chronos} showed that a language-model architecture trained on tokenized series transfers across domains, and Chronos-2 \cite{chronos2} adds group attention so that one pretrained model can use extra input series (covariates) in context. Second, financial language models such as FinBERT \cite{finbert} turn headlines into sentiment scores. The finance literature has long linked media tone and attention to market activity \cite{tetlock}, and sentiment and attention measures improve volatility forecasts in classical models \cite{audrino}.
+
+Evidence on TSFMs in finance is mixed. TimesFM \cite{timesfm} gives a reasonable zero-shot baseline for realized volatility but beats econometric models only after fine-tuning \cite{goel}. Across 50 assets, most zero-shot TSFMs do not beat Log-HAR once results are averaged per asset \cite{brini}. With Chronos-2, related multivariate inputs help but noisy, unrelated series hurt \cite{das}. These studies feed the model price history only; whether text-derived covariates help a TSFM forecast volatility is largely untested.
+
+\textbf{Goal.} This project asks one question: \emph{does adding daily FinBERT news features as covariates make Chronos-2's zero-shot next-day volatility forecasts more accurate?} The design holds everything else fixed: the same model is run on the same days with and without news, compared with naive, HAR and GARCH baselines, and differences are tested with the Diebold--Mariano test \cite{dm}.
+
+\section{Method}
+
+\subsection{Problem Formulation}
+For stock $i$ on trading day $t$, the input is the history of daily log volatility $y_{i,1},\dots,y_{i,t}$ and, for the news models, three daily news features $x_{i,1},\dots,x_{i,t}$. The output is a forecast $\hat y_{i,t+1}$ of next-day log volatility. Volatility is measured with the Parkinson high--low estimator \cite{parkinson}, which is far less noisy than squared returns when only daily data are available:
+\begin{equation}
+\sigma^2_{i,t}=\frac{(\ln H_{i,t}-\ln L_{i,t})^2}{4\ln 2},\qquad y_{i,t}=\ln(100\,\sigma_{i,t}),
+\end{equation}
+where $H$ and $L$ are the daily high and low prices.
+
+\subsection{Data}
+\textit{News.} Headlines come from FNSPID \cite{fnspid}, a public dataset of financial news aligned to S\&P~500 tickers, read from its Hugging Face mirror (13.1 million headlines). The mirror ends on June 11, 2020, so the study covers January 2015 to June 10, 2020. Among ten large-cap candidates, the five with the most headlines are used: INTC, JPM, NFLX, NVDA and TSLA.
+
+\textit{Prices.} Daily open, high, low and close prices come from Yahoo Finance through \texttt{yfinance}.
+
+\textit{News features.} Each headline is scored by \texttt{ProsusAI/finbert} as $P(\text{positive})-P(\text{negative})$. To avoid look-ahead, a headline published after the 4~p.m.\ ET close, or on a non-trading day, is assigned to the next trading day. For each stock-day three covariates are built: mean sentiment, $\log(1+\text{headline count})$, and the share of headlines labeled negative. Days without news get zeros.
+
+\subsection{Models}
+Seven forecasters are compared on identical test days:
+\begin{enumerate}
+\item \textbf{Naive}: $\hat y_{t+1}=y_t$.
+\item \textbf{HAR} \cite{corsi}: least-squares regression of $y_{t+1}$ on $y_t$ and its 5- and 22-day averages.
+\item \textbf{GARCH(1,1)} \cite{bollerslev}: fitted to close-to-close returns with the \texttt{arch} package; its log-volatility forecasts are shifted to the Parkinson scale by the mean in-sample gap over the previous 250 days.
+\item \textbf{Chronos-Bolt-small} \cite{chronos}: zero-shot, volatility history only.
+\item \textbf{Chronos-2} \cite{chronos2}: zero-shot, volatility history only.
+\item \textbf{Chronos-2 + news}: the same model with all three news covariates passed as past covariates.
+\item \textbf{Ablations}: Chronos-2 with one covariate at a time (sentiment, count or negative share).
+\end{enumerate}
+HAR and GARCH are fitted per stock and re-estimated every 63 trading days (about one quarter) on an expanding window that ends before the first forecast of each block. The Chronos models are never trained or fine-tuned: each forecast uses the most recent 512 trading days as context and reports the median and the 10\% and 90\% quantiles.
+
+\subsection{Evaluation}
+Every trading day from January 2, 2018 to June 9, 2020 is a forecast origin, giving a rolling one-day-ahead evaluation in which each forecast uses only information available at the time. Accuracy is measured by mean squared error (MSE) on log volatility and by the QLIKE loss on variance, which ranks forecasts consistently under a noisy volatility proxy \cite{patton}:
+\begin{equation}
+\text{QLIKE}=\frac{1}{N}\sum\left(\frac{\sigma^2}{\hat\sigma^2}-\ln\frac{\sigma^2}{\hat\sigma^2}-1\right).
+\end{equation}
+Pairs of models are compared with the Diebold--Mariano (DM) test \cite{dm}: the loss difference is averaged across stocks for each date, and its mean is divided by a Newey--West standard error \cite{nw}. A negative DM statistic means the first model has lower loss. Finally, the news gain is broken down by news volume, by stock, and by market regime, where the COVID crash is defined as February 20 to April 30, 2020.
+
+\subsection{Implementation}
+The pipeline is written in Python with pandas, NumPy, SciPy and Matplotlib, Hugging Face \texttt{transformers}, \texttt{chronos-forecasting} and \texttt{arch}, and runs end to end in about 10 minutes on one free Kaggle T4 GPU.
